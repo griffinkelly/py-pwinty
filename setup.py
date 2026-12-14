@@ -6,8 +6,8 @@ except ImportError:
 setup(
     name = 'pwinty',
     packages = ['pwinty'],
-    version = '0.3',
-    description = 'Python client for the Pwinty photo printing API',
+    version = '0.5.0',
+    description = 'Python client for the Prodigi (Pwinty) print API v5',
     author = 'Sam Willis',
     author_email = 'sam.willis@gmail.com',
     url = 'https://github.com/samwillis/py-pwinty',

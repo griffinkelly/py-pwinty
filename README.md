@@ -1,73 +1,90 @@
 py-pwinty
 =========
 
-This library implements a Python client for the [Pwinty photo printing API](http://www.pwinty.com/Api). to make things a little more "Pythonic" all attributes are avalible in CamelCase as well as their original under_score notation.
+A small Python client for the [Prodigi print API](https://www.prodigi.com/print-api/docs/) (formerly Pwinty), **v5**.
+Attributes are available in CamelCase as well as under_score notation.
 
 
 Requirements
 ------------
 
-* This has only been tested on Python 2.7, it will probably work on 2.6+. It does not currently support Python 3.
-
-* The [requests library](http://docs.python-requests.org/)
-
-
-Installing
-----------
-It can be installed using PIP from PyPi:
-
-    > pip install pwinty
+* Python 3.10+
+* [requests](https://requests.readthedocs.io/)
 
 
-Placing an order
-----------------
+Keys and modes
+--------------
 
-Import pwinty and set your API Key and Merchent ID:
+v5 uses one host, `https://api.prodigi.com/v5`. The key's prefix picks the mode:
+`sandbox_<key>` (nothing is printed, shipped or charged) or `live_<key>`.
 
     import pwinty
-    pwinty.apikey = "xxxxxxx"
-    pwinty.merchantid = "xxxxxxx"
+    pwinty.apikey = "xxxxxxx"   # with or without its sandbox_/live_ prefix
+    pwinty.sandbox = True       # without a prefix: True sends sandbox_, False sends live_
 
-Create an Order:
+
+Placing an order: draft, then submit
+-----------------------------------
+
+Orders are created as **drafts**. Nothing is printed until the draft is submitted,
+and a draft can always be cancelled. Once submitted, an order goes into production
+and generally can no longer be cancelled.
 
     order = pwinty.Order.create(
-        recipient_name =         	'Mr Jones',
-        address_1 =              	'The Hollies',
-        address_2 =              	'',
-        address_town_or_city =   	'Cardiff',
-        state_or_county =        	'Glamorgan',
-        postal_or_zip_code =     	'CF11 1AX',
-        destination_country_code =	'GB',
-        country_code =           	'GB',
-        qualityLevel =           	'Pro'
+        name='Jane Doe',
+        line1='1 Main St',
+        line2='Apt 7',
+        townOrCity='Chicago',
+        stateOrCounty='IL',
+        postalOrZipCode='60602',
+        countryCode='US',
+        shippingMethod='budget',
+        merchantReference='1001',
+        idempotencyKey='1001-attempt-1',   # sent as the Idempotency-Key header
     )
 
-Add photos to the order:
+    photo = order.photos.create(sku='GLOBAL-PHO-4X6', copies=1, sizing='fillPrintArea', finish='lustre')
+    photo.assets.create(url='https://example.com/print.jpg', printArea='default')
 
-	photo = order.photos.create(
-	    type =   	'8x12',
-	    url =    	'http://www.testserver.com/aphoto.jpg',
-	    md5Hash =	'79054025255fb1a26e4bc422aef54eb4',
-	    copies = 	'2',
-	    sizing = 	'Crop'
-	)
+    order.create_draft()          # unknown SKUs are refused here (PwintyBadInputError)
+    order.wait_until_readable()   # a new order can 404 for a moment
+    try:
+        order.submit()            # validates and sends to production
+    except pwinty.PwintyError as e:
+        print(e.type, e.message)  # e.g. submit_failed: invalid zip code
+        order.cancel('not submitted')
 
-Check the order is valid:
+`submit()` does not check that Prodigi can download the artwork: make sure every
+asset URL is publicly downloadable before submitting.
 
-	order_status = order.get_submission_status()
-	if not order_status.is_valid:
-		print "Invalid Order"
-
-Submit the order:
-
-    order.submit()
+Other calls: `pwinty.Order.get(id)` (v4 `ord_123` ids are accepted), `order.refresh()`,
+`order.save(recipient={...})`, `pwinty.Order.list(status='in_production')`.
 
 
-Retrieving a previous order
+Errors
+------
+
+Non-2xx responses raise a `PwintyError` subclass carrying `status_code`, the v5 error
+`type`, `message`, field-level `issues` and the `correlation_id` to quote to Prodigi:
+`PwintyBadInputError` (400), `PwintyAuthError` (401), `PwintyForbiddenError` (403),
+`PwintyMissingError` (404), `PwintyConflictError` (409), `PwintyRateLimitError` (429),
+`PwintyServerError` (5xx).
+
+
+Upgrading from 0.4 (v4 API)
 ---------------------------
 
-You can retrieve a previous order and check its status like so:
+* `order.submit()` used to create *and* submit in one call. Now call `create_draft()`
+  first (or `submit()` on an order with no id does both).
+* Order ids are plain numeric strings, up to 17+ digits (v4: `ord_1234567`). Store them
+  in a 64-bit column.
+* `shippingMethod` values are lower case (`'Budget'` is converted for you).
+* `copies` is sent as `quantity`; `finish` and other attributes go into `attributes`.
+* Items and assets are now kept per order (0.4 shared them between all orders in a process).
 
-    order = pwinty.Order.get(8765)
-    if order.status == 'Complete':
-    	print "Order has dispatched"
+
+Tests
+-----
+
+    python -m unittest discover -s tests
+    python -m doctest pwinty/__init__.py
